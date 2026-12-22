@@ -14,6 +14,10 @@ if vtkSMPTools.GetBackend() == "Sequential" and vtkSMPTools.SetBackend("STDThrea
     vtkSMPTools.Initialize(4)
 
 
+class ModelError(ValueError):
+    pass
+
+
 @dataclass
 class Part:
     name: str
@@ -35,7 +39,7 @@ def load(path):
         reader.SetFileName(str(path))
         reader.Update()
         if not reader.GetOutput().GetNumberOfPolys():
-            raise ValueError("Brak trójkątów w pliku STL.")
+            raise ModelError("The STL file contains no readable triangles.")
         return [Part(path.name, smooth(reader.GetOutput()))]
     return read_step(path)
 
@@ -140,7 +144,7 @@ def read_step(path):
     doc = TDocStd_Document(TCollection_ExtendedString("BinXCAF"))
     reader = STEPCAFControl_Reader()
     if reader.ReadFile(str(path)) != IFSelect_RetDone or not reader.Transfer(doc):
-        raise ValueError("Nie udało się odczytać pliku STEP.")
+        raise ModelError("Could not read the STEP file.")
     tool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
     roots = Sequence_TDF_Label()
     tool.GetFreeShapes(roots)
@@ -185,7 +189,7 @@ def read_step(path):
                 here = location.Multiplied(tool.GetLocation_s(label))
             else:
                 target = label
-            name = title(target) or title(label) or f"Część {i}"
+            name = title(target) or title(label) or f"Part {i}"
             children = Sequence_TDF_Label()
             shape = tool.GetShape_s(target).Moved(here)
             if tool.GetComponents_s(target, children):
@@ -200,8 +204,9 @@ def read_step(path):
 
     result = visit(roots, TopLoc_Location())
     if not result:
-        raise ValueError("Model nie zawiera powierzchni.")
+        raise ModelError("The model contains no surfaces to display.")
     return result
+
 
 
 

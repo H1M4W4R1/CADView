@@ -16,7 +16,7 @@ from vtkmodules.vtkCommonDataModel import vtkPlane, vtkPlaneCollection, vtkIncre
 from vtkmodules.vtkRenderingCore import vtkRenderer, vtkActor, vtkLightKit, vtkPolyDataMapper, vtkPropPicker
 from vtkmodules.vtkFiltersCore import vtkPolyDataPlaneCutter, vtkCleanPolyData
 from vtkmodules.vtkFiltersGeneral import vtkContourTriangulator
-from models import load
+from models import ModelError, load
 
 
 class VisibilityIcon(QStyledItemDelegate):
@@ -44,7 +44,7 @@ class VisibilityIcon(QStyledItemDelegate):
 class PartsTree(QTreeWidget):
     visibilityChanged = Signal()
     menuRequested = Signal(object, object)
-    tips = ("Widoczna", "Duch · 25% krycia", "Niewidoczna", "Różne stany")
+    tips = ("Visible", "Ghost · 25% opacity", "Hidden", "Mixed visibility")
 
     def __init__(self):
         super().__init__()
@@ -58,7 +58,7 @@ class PartsTree(QTreeWidget):
 
     def mark(self, item, state):
         item.setData(1, Qt.UserRole, state)
-        item.setToolTip(1, self.tips[state] + " · Kliknij, aby zmienić widoczność")
+        item.setToolTip(1, self.tips[state] + " · Click to change visibility")
 
     def cycle(self, item):
         state = (item.data(1, Qt.UserRole) + 1) % 3
@@ -112,7 +112,7 @@ class RotationLock(QPushButton):
         super().__init__(parent)
         self.setCheckable(True)
         self.setGeometry(106, 0, 28, 28)
-        self.setToolTip("Blokuj obrót myszą · Kostka pozostaje aktywna")
+        self.setToolTip("Lock mouse rotation · The view cube stays active")
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -141,7 +141,7 @@ class Cube(QWidget):
         self.setMouseTracking(True)
         self.regions = []
         self.hover = None
-        self.setToolTip("Kliknij ścianę, krawędź lub narożnik")
+        self.setToolTip("Click a face, edge, or corner to orient the view")
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -231,8 +231,12 @@ class Loader(QThread):
     def run(self):
         try:
             self.ready.emit(load(self.path))
-        except Exception as exc:
+        except ModelError as exc:
             self.failed.emit(str(exc))
+        except PermissionError:
+            self.failed.emit("Access denied. Check your file permissions.")
+        except Exception as exc:
+            self.failed.emit(f"Could not load the model ({type(exc).__name__}). Check the file format and try again.")
 
 
 def button(name, tip, action):
@@ -270,7 +274,7 @@ def section_cap(mesh, plane):
 
 class Sections(QPushButton):
     changed = Signal()
-    modes = ("Brak", "XY", "XZ", "YZ")
+    modes = ("Off", "XY", "XZ", "YZ")
 
     def __init__(self):
         super().__init__()
@@ -278,7 +282,7 @@ class Sections(QPushButton):
         self.plane = vtkPlane()
         self.index = 0
         self.bounds = None
-        self.setToolTip("LPM · zmień przekrój\nPPM · położenie i strona cięcia")
+        self.setToolTip("Left-click to cycle through section planes\nRight-click to move or flip the plane")
         self.clicked.connect(self.cycle)
         self.options = QMenu(self)
         panel = QWidget()
@@ -287,7 +291,7 @@ class Sections(QPushButton):
         self.slider = QSlider(Qt.Horizontal)
         self.slider.setMinimumWidth(210)
         self.slider.setRange(0, 1000)
-        self.flip = button("⇄  Odwróć stronę", "Zmień widoczną stronę płaszczyzny", self.update_plane)
+        self.flip = button("⇄  Flip side", "Show the other side of the section plane", self.update_plane)
         self.flip.setCheckable(True)
         for widget in (self.position, self.slider, self.flip):
             layout.addWidget(widget)
@@ -318,7 +322,7 @@ class Sections(QPushButton):
         self.slider.setValue(value)
         self.slider.blockSignals(False)
         self.flip.setChecked(flipped)
-        self.setText("Przekrój · " + self.modes[self.index])
+        self.setText("Section · " + self.modes[self.index])
         self.slider.setEnabled(bool(self.index))
         self.flip.setEnabled(bool(self.index))
         self.update_plane()
@@ -337,7 +341,7 @@ class Sections(QPushButton):
             self.planes.AddItem(self.plane)
             self.position.setText(f"{self.modes[self.index]}    ·    {'XYZ'[axis]} = {origin[axis]:.6g}")
         else:
-            self.position.setText("Wybierz przekrój lewym przyciskiem")
+            self.position.setText("Left-click the switch to select a plane")
         self.changed.emit()
 
 
@@ -358,7 +362,7 @@ class Window(QMainWindow):
         self.setCentralWidget(split)
         panel = QWidget()
         layout = QVBoxLayout(panel)
-        self.open = button("Otwórz…", "Ctrl+O", self.choose)
+        self.open = button("Open…", "Ctrl+O", self.choose)
         layout.addWidget(self.open)
         self.tree = PartsTree()
         self.tree.menuRequested.connect(self.show_menu)
@@ -395,11 +399,11 @@ class Window(QMainWindow):
         self.cube.lock.toggled.connect(lambda locked: setattr(self.canvas, "rotation_locked", locked))
         self.cube.chosen.connect(self.orient)
         cam.AddObserver("ModifiedEvent", lambda *_: self.cube.update())
-        self.proj = button("Orto", "Przełącz rodzaj projekcji", self.toggle)
-        fit = button("Dopasuj", "Dopasuj widok (F)", self.fit)
-        self.mode = button("Bryła", "Przełącz podświetlenie na siatkę", self.toggle_highlight)
+        self.proj = button("Ortho", "Switch between orthographic and perspective views", self.toggle)
+        fit = button("Fit", "Fit visible parts to the view (F)", self.fit)
+        self.mode = button("Solid", "Switch to wireframe highlighting", self.toggle_highlight)
         self.mode.setCheckable(True)
-        self.mode.setFixedWidth(88)
+        self.mode.setFixedWidth(110)
         controls = QVBoxLayout(stage)
         controls.setContentsMargins(14, 12, 14, 14)
         controls.addWidget(self.cube, 0, Qt.AlignRight)
@@ -441,11 +445,11 @@ class Window(QMainWindow):
         if cam.GetParallelProjection():
             cam.SetPosition(np.array(cam.GetFocalPoint()) - np.array(cam.GetDirectionOfProjection()) * cam.GetParallelScale()/factor)
             cam.ParallelProjectionOff()
-            self.proj.setText("Perspektywa")
+            self.proj.setText("Perspective")
         else:
             cam.SetParallelScale(cam.GetDistance()*factor)
             cam.ParallelProjectionOn()
-            self.proj.setText("Orto")
+            self.proj.setText("Ortho")
         self.renderer.ResetCameraClippingRange()
         self.canvas.update()
 
@@ -457,7 +461,10 @@ class Window(QMainWindow):
         self.canvas.update()
 
     def choose(self):
-        path, _ = QFileDialog.getOpenFileName(self, "CADView", "", "CAD (*.step *.stp *.stl)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open CAD file", "", "CAD files (*.step *.stp *.stl)",
+            options=QFileDialog.DontUseNativeDialog,
+        )
         if path:
             self.read(Path(path))
 
@@ -472,16 +479,16 @@ class Window(QMainWindow):
         if self.worker.isRunning():
             return
         if path.suffix.lower() not in (".step",".stp",".stl") or not path.is_file():
-            QMessageBox.warning(self, "CADView", "Wybierz plik STEP lub STL.")
+            QMessageBox.warning(self, "CADView", "Select an existing STEP, STP, or STL file.")
             return
-        self.open.setText("Wczytywanie…")
+        self.open.setText("Loading…")
         self.open.setEnabled(False)
         self.worker.path = path
         self.worker.start()
 
     def finished(self):
         self.open.setEnabled(True)
-        self.open.setText("Otwórz…")
+        self.open.setText("Open…")
 
     def display(self, parts):
         self.tree.blockSignals(True)
@@ -557,13 +564,13 @@ class Window(QMainWindow):
             if node is None:
                 self.tree.setCurrentItem(item, 0, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
             targets = self.tree.selectedItems()
-            menu.addAction("Ukryj", lambda: change(targets, 2))
+            menu.addAction("Hide", lambda: change(targets, 2))
             ghost = all(target.data(1, Qt.UserRole) == 1 for target in targets)
-            menu.addAction("Wyłącz tryb ducha" if ghost else "Tryb ducha",
+            menu.addAction("Disable ghost mode" if ghost else "Ghost mode",
                            lambda: change(targets, 0 if ghost else 1))
-            menu.addAction("Izoluj", lambda: change(targets, 0, isolate=True))
+            menu.addAction("Isolate", lambda: change(targets, 0, isolate=True))
             menu.addSeparator()
-        menu.addAction("Pokaż wszystkie części", lambda: change(None, 0))
+        menu.addAction("Show all parts", lambda: change(None, 0))
         menu.popup(pos)
 
     def select(self, actor, toggle=False):
@@ -577,8 +584,8 @@ class Window(QMainWindow):
         self.tree.scrollToItem(item)
 
     def toggle_highlight(self, wireframe):
-        self.mode.setText("Siatka" if wireframe else "Bryła")
-        self.mode.setToolTip("Przełącz podświetlenie na bryłę" if wireframe else "Przełącz podświetlenie na siatkę")
+        self.mode.setText("Wireframe" if wireframe else "Solid")
+        self.mode.setToolTip("Switch to solid highlighting" if wireframe else "Switch to wireframe highlighting")
         self.refresh()
 
     def refresh(self):
@@ -653,6 +660,7 @@ if __name__ == "__main__":
     elif len(sys.argv) > 1:
         window.read(Path(sys.argv[1]))
     sys.exit(app.exec())
+
 
 
 
