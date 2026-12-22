@@ -2,6 +2,8 @@
 
 CADView is a STEP, STP, and STL viewer for Windows x64. Launch `dist\CADView.exe`, then drag a file into the window or press Ctrl+O. You can also pass a file path as the first command-line argument.
 
+![CADView in English showing a wireframe model with an XY cross section](docs/cadview-en.png)
+
 | Control | Action |
 | --- | --- |
 | Right-click a part in the tree or 3D view | Hide, ghost, or isolate the selected parts, or show all parts |
